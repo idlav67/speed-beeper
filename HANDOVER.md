@@ -22,7 +22,7 @@ His requirements, in his words where possible:
   20 miles over. So I can adjust that myself."
 - He wants to do as much as possible from his phone.
 
-## 2. Current state (v4; the table below was written at v2)
+## 2. Current state (v5; the table below was written at v2)
 
 | Item | State |
 |---|---|
@@ -42,7 +42,7 @@ which is why nothing is on GitHub yet.
 ## 3. Files
 
 - `index.html`: the whole app. Markup, CSS and script in one file, ES5-style JavaScript
-  in a single IIFE. The version label is the `#ver` element (currently `v4`); bump it on
+  in a single IIFE. The version label is the `#ver` element (currently `v5`); bump it on
   every change so Eric can see which build is on his phone.
 - `icon.png`: referenced as `apple-touch-icon` and favicon. Must sit next to `index.html`.
 - `HANDOVER.md`: this file.
@@ -148,6 +148,19 @@ On Eric's iPhone v3 showed "Could not reach the map": both Overpass servers were
 - Tested 2026-12-08 against the real servers with fake GPS at Times Square: Overpass
   502, backup broken, data server answered, app showed "Limit 25 on 7th Avenue" in about
   1.4 s; a later lookup inside the box used no network.
+
+### v5 changes (2026-12-08, same session)
+Eric heard no sound at all on his iPhone (v3, home-screen app, practice mode, on target).
+Cause not confirmed; these are defensive changes, untested on iOS:
+- Speech is unlocked before the audio engine is created, not after. Starting speech
+  after the `AudioContext` is a known way to leave it paused on iOS.
+- `wakeAudio()` resumes the context whenever it is not `running`: from `pump()`, after
+  each spoken line, on returning to the app, and on any touch.
+- `keepAlive()`: where `navigator.audioSession` is missing (older iOS), a looping silent
+  `<audio>` element is played so the ringer switch does not mute Web Audio.
+- Two clear beeps on Start (660 then 990 Hz). No beeps means the phone is blocking sound.
+- Status line shows "Sound is paused by the phone. Tap anywhere to wake it." when the
+  context is not running, and "Volume slider is at zero." when it is.
 
 ## 5. Known limits and open questions
 

@@ -111,7 +111,7 @@
     </div>
     <div class="row">
       <button id="demo" class="toggle">Try without driving</button>
-      <span class="small" id="ver" style="flex:1;text-align:right">v4</span>
+      <span class="small" id="ver" style="flex:1;text-align:right">v5</span>
     </div>
     <div class="row" id="demoRow">
       <span class="label">Fake speed</span>
@@ -199,8 +199,36 @@
     o.start(t); o.stop(t + p.dur + 0.05);
     S.beeps = (S.beeps || 0) + 1; S.lastPlan = p;
   }
+  // iPhone can pause the audio engine on its own (after speech, a call, switching apps). Wake it up.
+  var lastWake = 0;
+  function wakeAudio(force) {
+    if (!ctx || ctx.state === 'running') return;
+    var now = Date.now();
+    if (!force && now - lastWake < 500) return;
+    lastWake = now;
+    try { var p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
+  // Older iPhones mute web sound with the ringer switch unless a media element is playing.
+  var hush = null;
+  function keepAlive() {
+    try {
+      if (navigator.audioSession) return;                     // newer iPhones: handled by audioSession
+      if (!hush) {
+        var n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), s = 'RIFF    WAVEfmt ', i;
+        for (i = 0; i < 16; i++) b[i] = s.charCodeAt(i);
+        v.setUint32(4, 36 + n, true); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+        b[36] = 100; b[37] = 97; b[38] = 116; b[39] = 97; v.setUint32(40, n, true);          // "data"
+        for (i = 44; i < 44 + n; i++) b[i] = 128;                                            // silence
+        hush = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+        hush.loop = true; hush.setAttribute('playsinline', '');
+      }
+      var q = hush.play(); if (q && q.catch) q.catch(function () {});
+    } catch (e) {}
+  }
   function pump() {
     if (!S.running || !ctx) return;
+    if (ctx.state !== 'running') { wakeAudio(); nextT = 0; return; }
     var p = plan();
     if (!p || p.cont) { nextT = 0; solid(p ? p.freq : null); S.lastPlan = p; return; }
     solid(null);
@@ -214,6 +242,7 @@
       if (!S.speak || !S.running || !('speechSynthesis' in window)) return;
       var u = new SpeechSynthesisUtterance(text);
       u.rate = 1.05; u.volume = Math.max(0.3, S.vol);
+      u.onend = u.onerror = function () { wakeAudio(true); };          // speech can pause the ticks on iPhone
       window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
     } catch (e) {}
   }
@@ -363,13 +392,20 @@
   // ---------- start / stop ----------
   function start() {
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}   // play even with the ringer switch off
+    // Unlock speech first: on iPhone, starting speech after the audio engine can pause the engine.
+    try { var u = new SpeechSynthesisUtterance(' '); u.volume = 0; window.speechSynthesis.speak(u); } catch (e) {}
+    keepAlive();
     if (!ctx) {
       var AC = window.AudioContext || window.webkitAudioContext;
       ctx = new AC(); master = ctx.createGain(); master.connect(ctx.destination);
     }
     master.gain.value = S.vol;
-    if (ctx.state !== 'running') ctx.resume();
-    try { var u = new SpeechSynthesisUtterance(''); window.speechSynthesis.speak(u); } catch (e) {}  // unlock speech on iOS
+    wakeAudio(true);
+    // Two clear beeps on Start, so it is obvious at once whether the phone is letting sound through.
+    try {
+      var t0 = ctx.currentTime + 0.08;
+      beep(t0, { freq: 660, dur: 0.12, gain: 1 }); beep(t0 + 0.2, { freq: 990, dur: 0.16, gain: 1 });
+    } catch (e) {}
     S.running = true; nextT = 0; lastQuery = null; S.limitKnown = false; S.noRoad = false; S.lookupFailed = false; S.fixAt = 0;
     if (navigator.geolocation && watchId == null)
       watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
@@ -397,7 +433,11 @@
     } catch (e) {}
   }
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && S.running) { lockScreen(); if (ctx && ctx.state !== 'running') ctx.resume(); }
+    if (document.visibilityState === 'visible' && S.running) { lockScreen(); wakeAudio(true); }
+  });
+  // Any touch is a chance to wake the sound, since iPhone only allows that from a touch in some cases.
+  ['touchend', 'click'].forEach(function (ev) {
+    document.addEventListener(ev, function () { if (S.running) { wakeAudio(true); if (hush && hush.paused) keepAlive(); } }, true);
   });
 
   // ---------- screen ----------
@@ -418,6 +458,8 @@
 
     var st;
     if (!S.running) st = 'Tap Start. Allow location if your phone asks.';
+    else if (ctx && ctx.state !== 'running') st = 'Sound is paused by the phone. Tap anywhere to wake it.';
+    else if (S.vol < 0.05) st = 'Volume slider is at zero.';
     else if (S.demo) st = 'Practice mode: drag Fake speed to hear it.';
     else if (S.gpsError) st = S.gpsError;
     else if (stale) st = 'Waiting for GPS...';
