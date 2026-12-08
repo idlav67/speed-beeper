@@ -110,7 +110,7 @@
     </div>
     <div class="row">
       <button id="demo" class="toggle">Try without driving</button>
-      <span class="small" id="ver" style="flex:1;text-align:right">v2</span>
+      <span class="small" id="ver" style="flex:1;text-align:right">v3</span>
     </div>
     <div class="row" id="demoRow">
       <span class="label">Fake speed</span>
@@ -127,6 +127,9 @@
   var MIN_MOVING = 5;        // mph: below this, stay quiet (stoplights, parking lots)
   var BAND = 1;              // mph either side of target that counts as "on target"
   var STALE_MS = 6000;       // GPS fix older than this = no speed
+  var NEAR_M = 35;           // metres: how far from the fix a road may be while driving
+  var NEAR_STOPPED_M = 100;  // metres: wider search while standing still (driveway, parking lot)
+  var RETRY_STOPPED_MS = 30000;  // standing still with no limit yet: ask the map again this often
   var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 
   var $ = function (id) { return document.getElementById(id); };
@@ -223,7 +226,8 @@
     return Math.round(m[2] && /mph/i.test(m[2]) ? n : n * KMH_TO_MPH);
   }
   // Nearest way to the fix, preferring one that runs the same direction we are travelling.
-  function pickWay(elements, lat, lon, heading) {
+  function pickWay(elements, lat, lon, heading, maxDist) {
+    if (maxDist == null) maxDist = NEAR_M;
     var kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, best = null;
     elements.forEach(function (el) {
       var g = el.geometry, mph = parseMax(el.tags && el.tags.maxspeed);
@@ -242,7 +246,7 @@
         if (!best || score < best.score) best = { score: score, dist: dist, mph: mph, name: (el.tags.name || el.tags.ref || '') };
       }
     });
-    return best && best.dist <= 35 ? best : null;
+    return best && best.dist <= maxDist ? best : null;
   }
   function metres(a, b) {
     var kx = 111320 * Math.cos(a.lat * Math.PI / 180), dx = (a.lon - b.lon) * kx, dy = (a.lat - b.lat) * 110540;
@@ -250,37 +254,46 @@
   }
   function maybeLookup(pos) {
     if (!S.auto || querying || S.demo) return;
-    if (S.speed == null || S.speed < MIN_MOVING) { if (lastQuery) return; }
     var now = Date.now();
+    if (S.speed == null || S.speed < MIN_MOVING) {
+      // Standing still: look wider, and keep trying until a limit is found.
+      // A failed request (server busy) is retried sooner than an empty answer.
+      if (lastQuery && (S.limitKnown || now - lastQuery.at < (S.lookupFailed ? 8000 : RETRY_STOPPED_MS))) return;
+      lookup(pos, 0, NEAR_STOPPED_M);
+      return;
+    }
     if (lastQuery && now - lastQuery.at < 8000) return;
     if (lastQuery && metres(pos, lastQuery) < 120 && now - lastQuery.at < 30000) return;
-    lookup(pos, 0);
+    lookup(pos, 0, NEAR_M);
   }
-  function lookup(pos, n) {
+  function lookup(pos, n, radius) {
     querying = true; lastQuery = { lat: pos.lat, lon: pos.lon, at: Date.now() };
-    var q = '[out:json][timeout:8];way(around:35,' + pos.lat.toFixed(6) + ',' + pos.lon.toFixed(6) + ')[highway][maxspeed];out tags geom;';
+    var q = '[out:json][timeout:8];way(around:' + radius + ',' + pos.lat.toFixed(6) + ',' + pos.lon.toFixed(6) + ')[highway][maxspeed];out tags geom;';
     var ctl = ('AbortController' in window) ? new AbortController() : null;
     var kill = setTimeout(function () { if (ctl) ctl.abort(); }, 9000);
     fetch(OVERPASS[n], { method: 'POST', body: 'data=' + encodeURIComponent(q),
                          headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl ? ctl.signal : undefined })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (j) { clearTimeout(kill); querying = false; gotLimit(pickWay(j.elements || [], pos.lat, pos.lon, S.heading)); })
+      .then(function (j) { clearTimeout(kill); querying = false; gotLimit(pickWay(j.elements || [], pos.lat, pos.lon, S.heading, radius), radius); })
       .catch(function () {
         clearTimeout(kill);
-        if (n + 1 < OVERPASS.length) return lookup(pos, n + 1);
+        if (n + 1 < OVERPASS.length) return lookup(pos, n + 1, radius);
         querying = false; S.lookupFailed = true; render();
       });
   }
-  function gotLimit(w) {
+  function gotLimit(w, radius) {
     S.lookupFailed = false;
     if (!S.auto) return;
     if (w) {
       var changed = !S.limitKnown || S.limit !== w.mph;
-      S.limit = w.mph; S.limitRoad = w.name; S.limitKnown = true; S.target = w.mph;
+      S.limit = w.mph; S.limitRoad = w.name; S.limitKnown = true; S.noRoad = false; S.target = w.mph;
       if (changed) { say('Limit ' + w.mph); save(); }
-    } else if (S.limitKnown) {
-      S.limitKnown = false;
-      say(S.target != null ? 'No limit on the map. Holding ' + S.target : 'No limit on the map');
+    } else {
+      S.noRoad = true; S.noRoadFt = Math.round((radius || NEAR_M) * 3.281 / 5) * 5;
+      if (S.limitKnown) {
+        S.limitKnown = false;
+        say(S.target != null ? 'No limit on the map. Holding ' + S.target : 'No limit on the map');
+      }
     }
     render();
   }
@@ -314,11 +327,15 @@
     master.gain.value = S.vol;
     if (ctx.state !== 'running') ctx.resume();
     try { var u = new SpeechSynthesisUtterance(''); window.speechSynthesis.speak(u); } catch (e) {}  // unlock speech on iOS
-    S.running = true; nextT = 0; lastQuery = null; S.limitKnown = false;
+    S.running = true; nextT = 0; lastQuery = null; S.limitKnown = false; S.noRoad = false; S.lookupFailed = false; S.fixAt = 0;
     if (navigator.geolocation && watchId == null)
       watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
     if (!navigator.geolocation) S.gpsError = 'This browser has no location service.';
-    timer = setInterval(function () { pump(); render(); }, 50);
+    timer = setInterval(function () {
+      pump();
+      if (lastPos && Date.now() - S.fixAt <= STALE_MS) maybeLookup(lastPos);   // retry while parked, even if GPS goes quiet
+      render();
+    }, 50);
     lockScreen(); render();
   }
   function stop() {
@@ -365,11 +382,15 @@
     $('status').textContent = st;
 
     var note = '';
-    if (S.target == null) note = 'Set a target with the buttons, or drive and tap Hold this speed.';
-    else if (!S.auto) note = 'Holding ' + S.target + ' mph by hand.';
+    var setOne = 'Set a target with the buttons, or drive and tap Hold this speed.';
+    var hold = S.target == null ? ' Use the buttons to set a target.' : ' Holding ' + S.target + '.';
+    var live = S.running && !S.demo;
+    if (!S.auto) note = S.target == null ? setOne : 'Holding ' + S.target + ' mph by hand.';
     else if (S.limitKnown) note = 'Limit ' + S.limit + (S.limitRoad ? ' on ' + S.limitRoad : '') + ' (OpenStreetMap)';
-    else if (S.lookupFailed) note = 'Could not reach the map. Holding ' + S.target + '.';
-    else if (S.running && !S.demo) note = 'No limit on the map here. Holding ' + S.target + '.';
+    else if (live && S.lookupFailed) note = 'Could not reach the map. Will try again.' + hold;
+    else if (live && S.noRoad) note = 'No road with a limit within ' + S.noRoadFt + ' ft on the map.' + hold;
+    else if (live) note = (S.fixAt ? 'Looking up the speed limit...' : 'Waiting for GPS to look up the limit.');
+    else if (S.target == null) note = setOne;
     else note = 'Will follow the posted limit where the map has one.';
     $('limitNote').textContent = note;
 
@@ -390,7 +411,7 @@
   }
   $('m5').onclick = function () { nudge(-5); }; $('m1').onclick = function () { nudge(-1); };
   $('p1').onclick = function () { nudge(1); };  $('p5').onclick = function () { nudge(5); };
-  $('auto').onclick = function () { S.auto = !S.auto; S.limitKnown = false; lastQuery = null; save(); if (S.auto && lastPos) maybeLookup(lastPos); render(); };
+  $('auto').onclick = function () { S.auto = !S.auto; S.limitKnown = false; S.noRoad = false; S.lookupFailed = false; lastQuery = null; save(); if (S.auto && lastPos) maybeLookup(lastPos); render(); };
   $('here').onclick = function () {
     if (S.speed == null || S.speed < MIN_MOVING) return;
     S.target = Math.round(S.speed); S.auto = false; save(); say('Holding ' + S.target); render();

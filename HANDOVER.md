@@ -22,7 +22,7 @@ His requirements, in his words where possible:
   20 miles over. So I can adjust that myself."
 - He wants to do as much as possible from his phone.
 
-## 2. Current state (v2)
+## 2. Current state (v3; the table below was written at v2)
 
 | Item | State |
 |---|---|
@@ -42,7 +42,7 @@ which is why nothing is on GitHub yet.
 ## 3. Files
 
 - `index.html`: the whole app. Markup, CSS and script in one file, ES5-style JavaScript
-  in a single IIFE. The version label is the `#ver` element (currently `v2`); bump it on
+  in a single IIFE. The version label is the `#ver` element (currently `v3`); bump it on
   every change so Eric can see which build is on his phone.
 - `icon.png`: referenced as `apple-touch-icon` and favicon. Must sit next to `index.html`.
 - `HANDOVER.md`: this file.
@@ -112,6 +112,22 @@ when present, otherwise distance over time between fixes. Light smoothing: 35% o
 - `navigator.audioSession.type = 'playback'` so it sounds with the ringer switch off.
 - Screen wake lock, re-requested when the page becomes visible again.
 - `apple-mobile-web-app-capable` and friends, so it opens full screen from the home screen.
+
+### v3 changes (2026-12-08, Claude Code session)
+Eric opened v2 on his iPhone while parked: GPS was good (7 ft) but no limit appeared.
+- Standing still (under `MIN_MOVING`) the lookup now searches `NEAR_STOPPED_M = 100` m
+  instead of 35 m, and repeats every 30 s (8 s after a failed request) until a limit is
+  found. Driving is unchanged: 35 m (`NEAR_M`).
+- The retry also runs from the 50 ms timer, not only from GPS callbacks.
+- The note under the target now says which case it is, even with no target set:
+  "Looking up the speed limit...", "No road with a limit within N ft on the map.",
+  "Could not reach the map. Will try again."
+- Found while testing on 2026-12-08: `overpass-api.de` was answering 502 "at capacity"
+  and 429 on most requests, and `overpass.private.coffee` (also `overpass.kumi.systems`)
+  returned HTTP 200 with an HTML error page ("open64: No such file or directory").
+  No other public mirror answered from a browser. The app treats both as "could not
+  reach the map" and retries, but the free map source is unreliable. This makes item 4
+  below (TomTom / HERE, both need an API key) worth evaluating.
 
 ## 5. Known limits and open questions
 
