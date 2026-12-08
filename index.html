@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Speed Beeper">
+<meta name="theme-color" content="#0b0d10">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>Speed Beeper</title>
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #161a20; --line: #2a313b; --text: #f2f4f7; --dim: #8d97a5;
+    --ok: #2fbf71; --fast: #ff5a4d; --slow: #4da3ff; --accent: #f2f4f7;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column;
+    padding: calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 14px);
+    transition: background-color .25s;
+    -webkit-user-select: none; user-select: none; touch-action: manipulation;
+  }
+  body.ok   { background: #0c1f15; }
+  body.fast { background: #2a0f0d; }
+  body.slow { background: #0c1a2b; }
+
+  #status { font-size: 14px; color: var(--dim); text-align: center; min-height: 20px; }
+  #readout { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; }
+  #speed { font-size: min(44vw, 30vh); font-weight: 700; line-height: .9; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+  #unit { font-size: 16px; color: var(--dim); letter-spacing: .2em; margin-top: 6px; }
+  #delta { font-size: 22px; font-weight: 600; margin-top: 10px; min-height: 28px; font-variant-numeric: tabular-nums; }
+  body.ok #delta { color: var(--ok); } body.fast #delta { color: var(--fast); } body.slow #delta { color: var(--slow); }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; margin-top: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .row + .row { margin-top: 10px; }
+  .label { font-size: 13px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+  #target { font-size: 40px; font-weight: 700; flex: 1; text-align: center; font-variant-numeric: tabular-nums; }
+  #limitNote { font-size: 13px; color: var(--dim); text-align: center; margin-top: 6px; min-height: 17px; }
+
+  button {
+    font: inherit; color: var(--text); background: #222832; border: 1px solid var(--line);
+    border-radius: 12px; min-height: 48px; min-width: 52px; padding: 0 12px; font-size: 18px; font-weight: 600;
+  }
+  button:active { background: #2e3642; }
+  .seg { display: flex; flex: 1; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .seg button { flex: 1; border: 0; border-radius: 0; font-size: 15px; background: transparent; color: var(--dim); }
+  .seg button.on { background: var(--accent); color: #0b0d10; }
+  .toggle { font-size: 15px; }
+  .toggle.on { background: var(--accent); color: #0b0d10; border-color: var(--accent); }
+  input[type=range] { flex: 1; height: 36px; accent-color: var(--accent); }
+
+  #go { width: 100%; min-height: 68px; font-size: 24px; margin-top: 12px; background: var(--ok); color: #06140c; border: 0; border-radius: 18px; }
+  #go.running { background: #39414d; color: var(--text); }
+  #demoRow { display: none; } body.demo #demoRow { display: flex; }
+  .small { font-size: 13px; color: var(--dim); }
+  @media (max-height: 640px) { #speed { font-size: 26vh; } #target { font-size: 32px; } }
+</style>
+</head>
+<body>
+  <div id="status">Tap Start, then allow location.</div>
+
+  <div id="readout">
+    <div id="speed">--</div>
+    <div id="unit">MPH</div>
+    <div id="delta"></div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button id="m5" aria-label="Target down 5">&minus;5</button>
+      <button id="m1" aria-label="Target down 1">&minus;1</button>
+      <div id="target" aria-live="polite">--</div>
+      <button id="p1" aria-label="Target up 1">+1</button>
+      <button id="p5" aria-label="Target up 5">+5</button>
+    </div>
+    <div id="limitNote"></div>
+    <div class="row">
+      <button id="auto" class="toggle">Follow speed limit</button>
+      <button id="here" class="toggle" style="flex:1">Hold this speed</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <span class="label">Sound</span>
+      <div class="seg">
+        <button id="styleMet" class="on">Always ticking</button>
+        <button id="styleSen">Only when off</button>
+      </div>
+    </div>
+    <div class="row">
+      <span class="label">Solid tone at</span>
+      <div class="seg" id="maxSeg">
+        <button data-max="5">+5</button>
+        <button data-max="10">+10</button>
+        <button data-max="20">+20</button>
+      </div>
+    </div>
+    <div class="row">
+      <span class="label">Volume</span>
+      <input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume">
+      <button id="speak" class="toggle on" aria-label="Speak limit changes">Voice</button>
+    </div>
+    <div class="row">
+      <button id="demo" class="toggle">Try without driving</button>
+      <span class="small" id="ver" style="flex:1;text-align:right">v2</span>
+    </div>
+    <div class="row" id="demoRow">
+      <span class="label">Fake speed</span>
+      <input id="demoSpeed" type="range" min="0" max="90" value="45" aria-label="Fake speed">
+    </div>
+  </div>
+
+  <button id="go">Start</button>
+
+<script>
+(function () {
+  'use strict';
+  var MPS_TO_MPH = 2.23694, KMH_TO_MPH = 0.621371;
+  var MIN_MOVING = 5;        // mph: below this, stay quiet (stoplights, parking lots)
+  var BAND = 1;              // mph either side of target that counts as "on target"
+  var STALE_MS = 6000;       // GPS fix older than this = no speed
+  var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { running: false, demo: false, speed: null, fixAt: 0, acc: null, heading: null,
+            target: null, auto: true, limit: null, limitRoad: '', limitKnown: false,
+            style: 'met', vol: 0.8, speak: true, maxOver: 10 };
+  var ctx = null, master = null, contOsc = null, contGain = null, timer = null, nextT = 0, watchId = null, wake = null;
+  var lastPos = null, lastQuery = null, querying = false;
+
+  // ---------- saved settings ----------
+  function load() {
+    try {
+      var o = JSON.parse(localStorage.getItem('speedBeeper') || '{}');
+      if (typeof o.target === 'number') S.target = o.target;
+      if (typeof o.auto === 'boolean') S.auto = o.auto;
+      if (o.style === 'met' || o.style === 'sen') S.style = o.style;
+      if (typeof o.vol === 'number') S.vol = o.vol;
+      if (typeof o.speak === 'boolean') S.speak = o.speak;
+      if (o.maxOver === 5 || o.maxOver === 10 || o.maxOver === 20) S.maxOver = o.maxOver;
+    } catch (e) {}
+  }
+  function save() {
+    try { localStorage.setItem('speedBeeper', JSON.stringify({ target: S.target, auto: S.auto, style: S.style, vol: S.vol, speak: S.speak, maxOver: S.maxOver })); } catch (e) {}
+  }
+
+  // ---------- sound ----------
+  // Returns what to play right now, or null for silence.
+  function plan() {
+    if (S.target == null || S.speed == null) return null;
+    if (!S.demo && Date.now() - S.fixAt > STALE_MS) return null;
+    if (S.speed < MIN_MOVING) return null;
+    var d = S.speed - S.target, a = Math.abs(d), M = S.maxOver;
+    var k = Math.max(0, Math.min(1, (d - BAND) / (M - BAND)));        // 0 just over target ... 1 at the max
+    if (S.style === 'sen') {
+      if (a <= BAND) return null;
+      if (d >= M) return { cont: true, freq: 988 };                   // at the max: one solid tone
+      if (d > 0) return { freq: 988, dur: 0.08, gain: 1, interval: 1.0 * Math.pow(0.11, k) };
+      return { freq: 330, dur: 0.08, gain: 1, interval: Math.max(0.12, Math.min(1.0, 1.0 - (a - BAND) * 0.1)) };
+    }
+    // "Always ticking": tempo and pitch rise and fall with speed; a soft tick means on target.
+    if (a <= BAND) return { freq: 660, dur: 0.035, gain: 0.35, interval: 0.6 };
+    if (d >= M) return { cont: true, freq: 1320 };                    // at the max: one solid tone
+    if (d > 0) return { freq: 660 * Math.pow(2, k), dur: 0.07, gain: 1, interval: 0.6 * Math.pow(0.18, k) };
+    return { freq: Math.max(300, 660 * Math.pow(2, d / 14)), dur: 0.08, gain: 1,
+             interval: Math.min(1.5, 0.6 * Math.pow(2, -d / 5)) };
+  }
+  function solid(freq) {            // freq = null turns the solid tone off
+    if (!ctx) return;
+    if (!contOsc) {
+      contOsc = ctx.createOscillator(); contGain = ctx.createGain();
+      contOsc.type = 'triangle'; contGain.gain.value = 0;
+      contOsc.connect(contGain); contGain.connect(master); contOsc.start();
+    }
+    if (freq) contOsc.frequency.setTargetAtTime(freq, ctx.currentTime, 0.02);
+    contGain.gain.setTargetAtTime(freq ? 0.8 : 0, ctx.currentTime, 0.02);
+    S.solidOn = !!freq;
+  }
+  function beep(t, p) {
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.value = p.freq;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(p.gain, t + 0.006);
+    g.gain.setValueAtTime(p.gain, t + p.dur);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + p.dur + 0.03);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + p.dur + 0.05);
+    S.beeps = (S.beeps || 0) + 1; S.lastPlan = p;
+  }
+  function pump() {
+    if (!S.running || !ctx) return;
+    var p = plan();
+    if (!p || p.cont) { nextT = 0; solid(p ? p.freq : null); S.lastPlan = p; return; }
+    solid(null);
+    var now = ctx.currentTime;
+    if (nextT < now) nextT = now + 0.02;
+    if (nextT - now > p.interval) nextT = now + p.interval;   // react at once when the tempo speeds up
+    while (nextT < now + 0.12) { beep(nextT, p); nextT += p.interval; }
+  }
+  function say(text) {
+    try {
+      if (!S.speak || !S.running || !('speechSynthesis' in window)) return;
+      var u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05; u.volume = Math.max(0.3, S.vol);
+      window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  // ---------- speed limit from OpenStreetMap ----------
+  function parseMax(v) {
+    if (!v) return null;
+    var m = /^\s*(\d+(?:\.\d+)?)\s*(mph|km\/h|kmh|kph)?\s*$/i.exec(String(v));
+    if (!m) return null;
+    var n = parseFloat(m[1]);
+    return Math.round(m[2] && /mph/i.test(m[2]) ? n : n * KMH_TO_MPH);
+  }
+  // Nearest way to the fix, preferring one that runs the same direction we are travelling.
+  function pickWay(elements, lat, lon, heading) {
+    var kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, best = null;
+    elements.forEach(function (el) {
+      var g = el.geometry, mph = parseMax(el.tags && el.tags.maxspeed);
+      if (!g || g.length < 2 || mph == null) return;
+      for (var i = 0; i < g.length - 1; i++) {
+        var ax = (g[i].lon - lon) * kx, ay = (g[i].lat - lat) * ky;
+        var bx = (g[i + 1].lon - lon) * kx, by = (g[i + 1].lat - lat) * ky;
+        var dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+        var t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+        var px = ax + t * dx, py = ay + t * dy, dist = Math.sqrt(px * px + py * py), score = dist;
+        if (heading != null && !isNaN(heading) && len2) {
+          var brg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 180, h = heading % 180;
+          var diff = Math.abs(brg - h); if (diff > 90) diff = 180 - diff;
+          score += diff / 90 * 40;                       // a cross street costs up to 40 m
+        }
+        if (!best || score < best.score) best = { score: score, dist: dist, mph: mph, name: (el.tags.name || el.tags.ref || '') };
+      }
+    });
+    return best && best.dist <= 35 ? best : null;
+  }
+  function metres(a, b) {
+    var kx = 111320 * Math.cos(a.lat * Math.PI / 180), dx = (a.lon - b.lon) * kx, dy = (a.lat - b.lat) * 110540;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  function maybeLookup(pos) {
+    if (!S.auto || querying || S.demo) return;
+    if (S.speed == null || S.speed < MIN_MOVING) { if (lastQuery) return; }
+    var now = Date.now();
+    if (lastQuery && now - lastQuery.at < 8000) return;
+    if (lastQuery && metres(pos, lastQuery) < 120 && now - lastQuery.at < 30000) return;
+    lookup(pos, 0);
+  }
+  function lookup(pos, n) {
+    querying = true; lastQuery = { lat: pos.lat, lon: pos.lon, at: Date.now() };
+    var q = '[out:json][timeout:8];way(around:35,' + pos.lat.toFixed(6) + ',' + pos.lon.toFixed(6) + ')[highway][maxspeed];out tags geom;';
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var kill = setTimeout(function () { if (ctl) ctl.abort(); }, 9000);
+    fetch(OVERPASS[n], { method: 'POST', body: 'data=' + encodeURIComponent(q),
+                         headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { clearTimeout(kill); querying = false; gotLimit(pickWay(j.elements || [], pos.lat, pos.lon, S.heading)); })
+      .catch(function () {
+        clearTimeout(kill);
+        if (n + 1 < OVERPASS.length) return lookup(pos, n + 1);
+        querying = false; S.lookupFailed = true; render();
+      });
+  }
+  function gotLimit(w) {
+    S.lookupFailed = false;
+    if (!S.auto) return;
+    if (w) {
+      var changed = !S.limitKnown || S.limit !== w.mph;
+      S.limit = w.mph; S.limitRoad = w.name; S.limitKnown = true; S.target = w.mph;
+      if (changed) { say('Limit ' + w.mph); save(); }
+    } else if (S.limitKnown) {
+      S.limitKnown = false;
+      say(S.target != null ? 'No limit on the map. Holding ' + S.target : 'No limit on the map');
+    }
+    render();
+  }
+
+  // ---------- GPS ----------
+  function onPos(p) {
+    var c = p.coords, pos = { lat: c.latitude, lon: c.longitude, t: p.timestamp || Date.now() };
+    var mph = null;
+    if (c.speed != null && !isNaN(c.speed) && c.speed >= 0) mph = c.speed * MPS_TO_MPH;
+    else if (lastPos && pos.t > lastPos.t) mph = metres(pos, lastPos) / ((pos.t - lastPos.t) / 1000) * MPS_TO_MPH;
+    lastPos = pos;
+    if (S.demo) return;
+    if (mph != null) S.speed = S.speed == null ? mph : S.speed * 0.35 + mph * 0.65;
+    S.fixAt = Date.now(); S.acc = c.accuracy; S.gpsError = '';
+    if (c.heading != null && !isNaN(c.heading) && mph != null && mph >= MIN_MOVING) S.heading = c.heading;
+    maybeLookup(pos); render();
+  }
+  function onErr(e) {
+    S.gpsError = e && e.code === 1 ? 'Location is blocked. Allow it in Settings > Privacy > Location Services > Safari Websites.' :
+                 'Waiting for GPS...';
+    render();
+  }
+
+  // ---------- start / stop ----------
+  function start() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}   // play even with the ringer switch off
+    if (!ctx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC(); master = ctx.createGain(); master.connect(ctx.destination);
+    }
+    master.gain.value = S.vol;
+    if (ctx.state !== 'running') ctx.resume();
+    try { var u = new SpeechSynthesisUtterance(''); window.speechSynthesis.speak(u); } catch (e) {}  // unlock speech on iOS
+    S.running = true; nextT = 0; lastQuery = null; S.limitKnown = false;
+    if (navigator.geolocation && watchId == null)
+      watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+    if (!navigator.geolocation) S.gpsError = 'This browser has no location service.';
+    timer = setInterval(function () { pump(); render(); }, 50);
+    lockScreen(); render();
+  }
+  function stop() {
+    S.running = false; solid(null);
+    clearInterval(timer); timer = null;
+    if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+    try { if (wake) wake.release(); } catch (e) {} wake = null;
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    if (!S.demo) S.speed = null;
+    render();
+  }
+  function lockScreen() {
+    try {
+      if ('wakeLock' in navigator && S.running)
+        navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () {});
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && S.running) { lockScreen(); if (ctx && ctx.state !== 'running') ctx.resume(); }
+  });
+
+  // ---------- screen ----------
+  function render() {
+    var stale = !S.demo && Date.now() - S.fixAt > STALE_MS;
+    var sp = (S.speed == null || (S.running && stale && !S.demo)) ? null : S.speed;
+    $('speed').textContent = sp == null ? '--' : Math.round(sp);
+    $('target').textContent = S.target == null ? '--' : S.target;
+    var cls = '', dtxt = '';
+    if (S.running && sp != null && S.target != null && sp >= MIN_MOVING) {
+      var d = sp - S.target;
+      if (Math.abs(d) <= BAND) { cls = 'ok'; dtxt = 'On target'; }
+      else if (d > 0) { cls = 'fast'; dtxt = '+' + Math.round(d) + ' over' + (d >= S.maxOver ? ' (max)' : ''); }
+      else { cls = 'slow'; dtxt = Math.round(-d) + ' under'; }
+    }
+    document.body.className = cls + (S.demo ? ' demo' : '');
+    $('delta').textContent = dtxt;
+
+    var st;
+    if (!S.running) st = 'Tap Start, then allow location.';
+    else if (S.demo) st = 'Practice mode: drag Fake speed to hear it.';
+    else if (S.gpsError) st = S.gpsError;
+    else if (stale) st = 'Waiting for GPS...';
+    else st = 'GPS good to about ' + Math.round((S.acc || 0) * 3.281) + ' ft';
+    $('status').textContent = st;
+
+    var note = '';
+    if (S.target == null) note = 'Set a target with the buttons, or drive and tap Hold this speed.';
+    else if (!S.auto) note = 'Holding ' + S.target + ' mph by hand.';
+    else if (S.limitKnown) note = 'Limit ' + S.limit + (S.limitRoad ? ' on ' + S.limitRoad : '') + ' (OpenStreetMap)';
+    else if (S.lookupFailed) note = 'Could not reach the map. Holding ' + S.target + '.';
+    else if (S.running && !S.demo) note = 'No limit on the map here. Holding ' + S.target + '.';
+    else note = 'Will follow the posted limit where the map has one.';
+    $('limitNote').textContent = note;
+
+    $('auto').classList.toggle('on', S.auto);
+    $('styleMet').classList.toggle('on', S.style === 'met');
+    $('styleSen').classList.toggle('on', S.style === 'sen');
+    $('speak').classList.toggle('on', S.speak);
+    [].forEach.call($('maxSeg').children, function (b) { b.classList.toggle('on', +b.getAttribute('data-max') === S.maxOver); });
+    $('demo').classList.toggle('on', S.demo);
+    $('go').textContent = S.running ? 'Stop' : 'Start';
+    $('go').classList.toggle('running', S.running);
+  }
+
+  // ---------- controls ----------
+  function nudge(n) {
+    S.target = Math.max(5, Math.min(120, (S.target == null ? 45 : S.target) + n));
+    S.auto = false; save(); render();
+  }
+  $('m5').onclick = function () { nudge(-5); }; $('m1').onclick = function () { nudge(-1); };
+  $('p1').onclick = function () { nudge(1); };  $('p5').onclick = function () { nudge(5); };
+  $('auto').onclick = function () { S.auto = !S.auto; S.limitKnown = false; lastQuery = null; save(); if (S.auto && lastPos) maybeLookup(lastPos); render(); };
+  $('here').onclick = function () {
+    if (S.speed == null || S.speed < MIN_MOVING) return;
+    S.target = Math.round(S.speed); S.auto = false; save(); say('Holding ' + S.target); render();
+  };
+  $('styleMet').onclick = function () { S.style = 'met'; nextT = 0; save(); render(); };
+  $('styleSen').onclick = function () { S.style = 'sen'; nextT = 0; save(); render(); };
+  [].forEach.call($('maxSeg').children, function (b) { b.onclick = function () { S.maxOver = +b.getAttribute('data-max'); nextT = 0; save(); render(); }; });
+  $('vol').oninput = function () { S.vol = this.value / 100; if (master) master.gain.value = S.vol; save(); };
+  $('speak').onclick = function () { S.speak = !S.speak; save(); render(); };
+  $('demo').onclick = function () {
+    S.demo = !S.demo;
+    S.speed = S.demo ? +$('demoSpeed').value : null;
+    if (S.demo && S.target == null) S.target = 45;
+    render();
+  };
+  $('demoSpeed').oninput = function () { if (S.demo) { S.speed = +this.value; render(); } };
+  $('go').onclick = function () { S.running ? stop() : start(); };
+
+  load();
+  $('vol').value = Math.round(S.vol * 100);
+  render();
+  window.__speedBeeper = { S: S, plan: plan, parseMax: parseMax, pickWay: pickWay };   // for testing
+})();
+</script>
+</body>
+</html>
