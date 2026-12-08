@@ -111,7 +111,7 @@
     </div>
     <div class="row">
       <button id="demo" class="toggle">Try without driving</button>
-      <span class="small" id="ver" style="flex:1;text-align:right">v5</span>
+      <span class="small" id="ver" style="flex:1;text-align:right">v6</span>
     </div>
     <div class="row" id="demoRow">
       <span class="label">Fake speed</span>
@@ -234,8 +234,10 @@
     solid(null);
     var now = ctx.currentTime;
     if (nextT < now) nextT = now + 0.02;
-    if (nextT - now > p.interval) nextT = now + p.interval;   // react at once when the tempo speeds up
-    while (nextT < now + 0.12) { beep(nextT, p); nextT += p.interval; }
+    if (!document.hidden && nextT - now > p.interval) nextT = now + p.interval;   // react at once when the tempo speeds up
+    // Off screen the phone runs this timer only about once a second, so queue ticks further ahead.
+    var ahead = document.hidden ? 2.2 : 0.12;
+    while (nextT < now + ahead) { beep(nextT, p); nextT += p.interval; }
   }
   function say(text) {
     try {
