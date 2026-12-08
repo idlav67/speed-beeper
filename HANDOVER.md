@@ -22,7 +22,7 @@ His requirements, in his words where possible:
   20 miles over. So I can adjust that myself."
 - He wants to do as much as possible from his phone.
 
-## 2. Current state (v3; the table below was written at v2)
+## 2. Current state (v4; the table below was written at v2)
 
 | Item | State |
 |---|---|
@@ -42,7 +42,7 @@ which is why nothing is on GitHub yet.
 ## 3. Files
 
 - `index.html`: the whole app. Markup, CSS and script in one file, ES5-style JavaScript
-  in a single IIFE. The version label is the `#ver` element (currently `v3`); bump it on
+  in a single IIFE. The version label is the `#ver` element (currently `v4`); bump it on
   every change so Eric can see which build is on his phone.
 - `icon.png`: referenced as `apple-touch-icon` and favicon. Must sit next to `index.html`.
 - `HANDOVER.md`: this file.
@@ -128,6 +128,26 @@ Eric opened v2 on his iPhone while parked: GPS was good (7 ft) but no limit appe
   No other public mirror answered from a browser. The app treats both as "could not
   reach the map" and retries, but the free map source is unreliable. This makes item 4
   below (TomTom / HERE, both need an API key) worth evaluating.
+
+### v4 changes (2026-12-08, same session)
+On Eric's iPhone v3 showed "Could not reach the map": both Overpass servers were down.
+- Third lookup source, used only when both Overpass servers fail: the OpenStreetMap data
+  server, `https://api.openstreetmap.org/api/0.6/map.json?bbox=...` (`osmApi()`). It
+  returns everything in a box, so the app filters to roads with `highway` and `maxspeed`,
+  rebuilds their geometry from the nodes, and keeps the answer (`cache`, 10 minutes).
+  `fromCache()` answers later lookups with no network until the car leaves the box.
+  The box is 150 m either side when parked, growing to 500 m at speed.
+- That server is meant for map editing, not app traffic. One driver using it as a
+  fallback is light, but do not make it the first choice or ship it to many users.
+- A failed Overpass server is skipped for 5 minutes (`badUntil`) so each lookup does not
+  wait on it again.
+- Layout: the big speed number ran over the GPS status line in Safari, where the page is
+  shorter. `#readout` is now a size container and `#speed` sizes from its height (`cqh`).
+- The idle status line reads "Tap Start. Allow location if your phone asks." iOS only
+  asks the first time.
+- Tested 2026-12-08 against the real servers with fake GPS at Times Square: Overpass
+  502, backup broken, data server answered, app showed "Limit 25 on 7th Avenue" in about
+  1.4 s; a later lookup inside the box used no network.
 
 ## 5. Known limits and open questions
 

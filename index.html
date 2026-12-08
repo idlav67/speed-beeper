@@ -31,8 +31,9 @@
   body.slow { background: #0c1a2b; }
 
   #status { font-size: 14px; color: var(--dim); text-align: center; min-height: 20px; }
-  #readout { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; }
-  #speed { font-size: min(44vw, 30vh); font-weight: 700; line-height: .9; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+  #readout { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; overflow: hidden; container-type: size; }
+  /* Size the number to the room the readout really has (66px is the unit and delta lines below it). */
+  #speed { font-size: min(44vw, 30vh); font-size: min(44vw, calc((100cqh - 66px) / 0.9)); font-weight: 700; line-height: .9; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
   #unit { font-size: 16px; color: var(--dim); letter-spacing: .2em; margin-top: 6px; }
   #delta { font-size: 22px; font-weight: 600; margin-top: 10px; min-height: 28px; font-variant-numeric: tabular-nums; }
   body.ok #delta { color: var(--ok); } body.fast #delta { color: var(--fast); } body.slow #delta { color: var(--slow); }
@@ -60,11 +61,11 @@
   #go.running { background: #39414d; color: var(--text); }
   #demoRow { display: none; } body.demo #demoRow { display: flex; }
   .small { font-size: 13px; color: var(--dim); }
-  @media (max-height: 640px) { #speed { font-size: 26vh; } #target { font-size: 32px; } }
+  @media (max-height: 640px) { #target { font-size: 32px; } }
 </style>
 </head>
 <body>
-  <div id="status">Tap Start, then allow location.</div>
+  <div id="status">Tap Start. Allow location if your phone asks.</div>
 
   <div id="readout">
     <div id="speed">--</div>
@@ -110,7 +111,7 @@
     </div>
     <div class="row">
       <button id="demo" class="toggle">Try without driving</button>
-      <span class="small" id="ver" style="flex:1;text-align:right">v3</span>
+      <span class="small" id="ver" style="flex:1;text-align:right">v4</span>
     </div>
     <div class="row" id="demoRow">
       <span class="label">Fake speed</span>
@@ -266,8 +267,50 @@
     if (lastQuery && metres(pos, lastQuery) < 120 && now - lastQuery.at < 30000) return;
     lookup(pos, 0, NEAR_M);
   }
+  // ---- fallback when the Overpass servers are down: OpenStreetMap's own data server ----
+  // It returns everything in a box, so one answer is kept and reused until we drive out of it.
+  var OSM_API = 'https://api.openstreetmap.org/api/0.6/map.json';
+  var CACHE_MS = 600000;
+  var cache = null;          // { l, b, r, t, at, elements }
+  var badUntil = [0, 0];     // per Overpass server: do not try again before this time
+  function fromCache(pos, radius) {
+    if (!cache || Date.now() - cache.at > CACHE_MS) return null;
+    var my = radius / 110540, mx = radius / (111320 * Math.cos(pos.lat * Math.PI / 180));
+    if (pos.lat - my < cache.b || pos.lat + my > cache.t || pos.lon - mx < cache.l || pos.lon + mx > cache.r) return null;
+    return cache.elements;
+  }
+  function osmApi(pos, radius) {
+    var half = Math.max(150, Math.min(500, 150 + (S.speed || 0) * 6));     // metres; bigger box at speed
+    var dy = half / 110540, dx = half / (111320 * Math.cos(pos.lat * Math.PI / 180));
+    var box = { l: pos.lon - dx, b: pos.lat - dy, r: pos.lon + dx, t: pos.lat + dy };
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var kill = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
+    fetch(OSM_API + '?bbox=' + [box.l, box.b, box.r, box.t].map(function (v) { return v.toFixed(5); }).join(','),
+          { signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        clearTimeout(kill);
+        var nodes = {}, ways = [], els = j.elements || [];
+        els.forEach(function (e) { if (e.type === 'node') nodes[e.id] = e; });
+        els.forEach(function (e) {
+          if (e.type !== 'way' || !e.tags || !e.tags.highway || !e.tags.maxspeed) return;
+          var g = [];
+          (e.nodes || []).forEach(function (id) { var nd = nodes[id]; if (nd) g.push({ lat: nd.lat, lon: nd.lon }); });
+          if (g.length > 1) ways.push({ tags: e.tags, geometry: g });
+        });
+        cache = { l: box.l, b: box.b, r: box.r, t: box.t, at: Date.now(), elements: ways };
+        querying = false; gotLimit(pickWay(ways, pos.lat, pos.lon, S.heading, radius), radius);
+      })
+      .catch(function () { clearTimeout(kill); querying = false; S.lookupFailed = true; render(); });
+  }
   function lookup(pos, n, radius) {
     querying = true; lastQuery = { lat: pos.lat, lon: pos.lon, at: Date.now() };
+    if (n === 0) {
+      var kept = fromCache(pos, radius);
+      if (kept) { querying = false; gotLimit(pickWay(kept, pos.lat, pos.lon, S.heading, radius), radius); return; }
+    }
+    while (n < OVERPASS.length && badUntil[n] > Date.now()) n++;      // skip a server that just failed
+    if (n >= OVERPASS.length) { osmApi(pos, radius); return; }
     var q = '[out:json][timeout:8];way(around:' + radius + ',' + pos.lat.toFixed(6) + ',' + pos.lon.toFixed(6) + ')[highway][maxspeed];out tags geom;';
     var ctl = ('AbortController' in window) ? new AbortController() : null;
     var kill = setTimeout(function () { if (ctl) ctl.abort(); }, 9000);
@@ -277,8 +320,8 @@
       .then(function (j) { clearTimeout(kill); querying = false; gotLimit(pickWay(j.elements || [], pos.lat, pos.lon, S.heading, radius), radius); })
       .catch(function () {
         clearTimeout(kill);
-        if (n + 1 < OVERPASS.length) return lookup(pos, n + 1, radius);
-        querying = false; S.lookupFailed = true; render();
+        badUntil[n] = Date.now() + 300000;   // leave this server alone for 5 minutes
+        lookup(pos, n + 1, radius);          // next Overpass server, then the OpenStreetMap data server
       });
   }
   function gotLimit(w, radius) {
@@ -374,7 +417,7 @@
     $('delta').textContent = dtxt;
 
     var st;
-    if (!S.running) st = 'Tap Start, then allow location.';
+    if (!S.running) st = 'Tap Start. Allow location if your phone asks.';
     else if (S.demo) st = 'Practice mode: drag Fake speed to hear it.';
     else if (S.gpsError) st = S.gpsError;
     else if (stale) st = 'Waiting for GPS...';
